@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trident-backend
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: trident-backend
+  template:
+    metadata:
+      labels:
+        app: trident-backend
+    spec:
+      containers:
+      - name: backend
+        image: trident-backend:latest
+        ports:
+        - containerPort: 8000
+        envFrom:
+        - secretRef:
+            name: trident-secrets
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trident-frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: trident-frontend
+  template:
+    metadata:
+      labels:
+        app: trident-frontend
+    spec:
+      containers:
+      - name: frontend
+        image: trident-frontend:latest
+        ports:
+        - containerPort: 3000
+        env:
+        - name: NEXT_PUBLIC_API_URL
+          value: "http://trident-backend-service:8000"

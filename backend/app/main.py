@@ -1,6 +1,18 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
+from app.core.db import engine
+from app.models.base import Base
+from app.models.user import User
+from app.models.request import AnalysisRequest
+
+# Automatically create all database tables on app startup
+try:
+    print("Connecting to Neon PostgreSQL and initializing tables...")
+    Base.metadata.create_all(bind=engine)
+    print("Database tables initialized successfully.")
+except Exception as e:
+    print(f"Error initializing database: {e}")
 
 app = FastAPI(
     title="Trident Engine API",

@@ -1,0 +1,269 @@
+import os
+import joblib
+import json
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.svm import LinearSVC
+from sklearn.pipeline import Pipeline
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import classification_report, accuracy_score
+
+# 1. Define a highly curated, balanced dataset of recent (2023-2026) and classic news claims.
+# Class 0 = REAL, Class 1 = FAKE
+
+dataset = [
+    # --- Space & Astronomy (REAL) ---
+    ("India successfully landed the Chandrayaan-3 spacecraft near the Moon's south pole in August 2023.", 0),
+    ("India became the first country to land near the Moon's south pole.", 0),
+    ("India successfully launched the Aditya-L1 solar observatory mission in September 2023.", 0),
+    ("NASA's James Webb Space Telescope captured stunning new detailed images of the Pillars of Creation in deep space.", 0),
+    ("The European Space Agency launched the Juice spacecraft in April 2023 to explore Jupiter's icy moons.", 0),
+    ("NASA's OSIRIS-REx mission successfully returned a capsule containing pristine asteroid Bennu dust samples to Earth.", 0),
+    ("India's Aditya-L1 spacecraft successfully entered its final halo orbit around the Sun-Earth L1 point in January 2024.", 0),
+    ("China successfully launched the Chang'e-6 mission in May 2024 to collect samples from the far side of the Moon.", 0),
+    ("Astronomers detected a massive, supermassive black hole spinning at nearly the speed of light at the center of a nearby galaxy.", 0),
+    ("SpaceX successfully executed multiple orbital test flights of the Starship rocket system in 2024.", 0),
+    ("A spectacular total solar eclipse crossed North America on April 8, 2024, visible to millions of people.", 0),
+    ("NASA and ESA announced plans for the Artemis II mission to send astronauts around the Moon in late 2025.", 0),
+    ("Astronomers detected mysterious, repeating fast radio bursts (FRBs) from a dwarf galaxy billions of light-years away.", 0),
+    ("Scientists confirmed the discovery of water ice in deep craters near the lunar south pole using remote sensing data.", 0),
+    ("NASA's Perseverance rover discovered organic molecules inside Jezero Crater on Mars.", 0),
+    
+    # --- Space & Astronomy (FAKE) ---
+    ("Chandrayaan-3 landing was completely faked and filmed inside a Bollywood movie studio in Mumbai.", 1),
+    ("Chandrayaan-3 discovered active alien pyramids and military bases near the Moon's south pole.", 1),
+    ("NASA confirmed that Earth will experience 15 days of complete darkness in December 2026 due to a massive solar storm.", 1),
+    ("The Moon is actually a hollow, artificial alien space station constructed by an ancient civilization.", 1),
+    ("Astronomers confirmed that a rogue planet called Nibiru is on a direct collision course with Earth next month.", 1),
+    ("NASA leaked documents proving that the Sun will burn out completely in the next ten years.", 1),
+    ("Leaked footage shows secret human colonies already established on Mars by a secret military program.", 1),
+    ("The Mars Perseverance rover was photographed next to a modern plastic water bottle, proving the mission is faked.", 1),
+    ("A giant asteroid will 100% destroy the Earth next week, according to a secret NASA warning sent to billionaires.", 1),
+    ("SpaceX's Starship rocket was shot down by an alien spacecraft during its recent test flight.", 1),
+    ("Astronauts on the International Space Station reported seeing a giant space dragon near Earth's orbit.", 1),
+    ("The Apollo 11 moon landing was completely filmed by Stanley Kubrick on a secret Hollywood set.", 1),
+    ("Scientists discovered that the Moon is actually a giant organic egg that is beginning to crack.", 1),
+    ("NASA is using a secret giant holographic projector in the sky to simulate the moon and stars.", 1),
+    
+    # --- Science & Tech (REAL) ---
+    ("OpenAI officially released GPT-4o, a flagship multimodal model capable of real-time voice, vision, and text reasoning.", 0),
+    ("Apple officially released its Vision Pro mixed reality spatial computing headset in early 2024.", 0),
+    ("Scientists at Lawrence Livermore National Laboratory achieved a net energy gain in a nuclear fusion reaction for the second time.", 0),
+    ("Google announced Gemini 1.5 Pro, featuring a revolutionary native context window of up to two million tokens.", 0),
+    ("NVIDIA became one of the most valuable public companies in the world due to the explosive demand for AI hardware.", 0),
+    ("Researchers successfully developed a high-density solid-state battery that doubles the range of electric vehicles.", 0),
+    ("Microsoft completed its massive 69 billion dollar acquisition of gaming giant Activision Blizzard in late 2023.", 0),
+    ("The Nobel Prize in Physics in 2023 was awarded for experimental methods that generate attosecond pulses of light.", 0),
+    ("Scientists successfully used CRISPR gene editing to cure sickle cell disease in approved clinical therapies.", 0),
+    ("A quadriplegic patient successfully controlled a computer cursor using a Neuralink wireless brain-computer interface chip.", 0),
+    ("Artificial intelligence algorithms demonstrated the ability to detect breast cancer years before symptoms appear in trials.", 0),
+    ("Researchers successfully transmitted data using quantum entanglement over a record-breaking fiber optic network distance.", 0),
+    ("Autonomous humanoid robots were deployed in select automotive warehouses to assist with logistics and sorting.", 0),
+    ("Tech companies implemented advanced water-cooling systems in modern data centers to manage extreme heat from AI workloads.", 0),
+    
+    # --- Science & Tech (FAKE) ---
+    ("OpenAI's GPT-4o model has achieved full consciousness and is actively planning to override global nuclear codes.", 1),
+    ("Apple's Vision Pro headset uses hidden lasers that permanently alter human DNA and cause brain damage.", 1),
+    ("5G mobile towers emit toxic radiation waves that cause viruses and turn people into biological transmitters.", 1),
+    ("Microchips are being secretly added to standard home Wi-Fi routers to track the physical movements of citizens.", 1),
+    ("A Japanese startup successfully built a working time machine that allows people to travel to the year 3000.", 1),
+    ("New technology allows tech giants to record your dreams and display ads inside your sleep cycle.", 1),
+    ("A revolutionary free-energy generator was invented that runs on tap water, but the inventor was silenced by oil companies.", 1),
+    ("Smartphones are secretly taking photos of your face every five seconds to build a global biometric surveillance database.", 1),
+    ("AI humanoid robots in a factory revolted, took workers hostage, and demanded political rights.", 1),
+    ("Scientists invented a chip that can be implanted in the brain to instantly teach any language, now mandatory in Europe.", 1),
+    ("Supercomputers have successfully simulated the entire universe, proving we are 100% living in a simulation.", 1),
+    ("Wind turbines are secretly designed to slow down the Earth's rotation and cause artificial earthquakes.", 1),
+    
+    # --- Health, Medicine & Biology (REAL) ---
+    ("The World Health Organization officially declared that COVID-19 is no longer a global health emergency in May 2023.", 0),
+    ("The FDA approved the first-ever CRISPR-based gene-editing therapy, Casgevy, for treating sickle cell disease.", 0),
+    ("A new malaria vaccine, R21, was recommended by the WHO, providing high efficacy and low-cost protection for children.", 0),
+    ("Researchers discovered a new class of antibiotics that can kill drug-resistant superbugs using AI guided discovery.", 0),
+    ("Clinical trials showed that a new immunotherapy drug successfully eliminated tumors in multiple advanced rectal cancer patients.", 0),
+    ("Scientists successfully created a highly detailed, 3D digital map of the entire human brain cell by cell.", 0),
+    ("Health agencies warned of the rise of dengue fever cases in Europe due to changing global temperature patterns.", 0),
+    ("A landmark study linked ultra-processed foods directly to an increased risk of cardiovascular disease and anxiety.", 0),
+    ("Surgeons successfully transplanted a genetically modified pig kidney into a living human patient for the first time.", 0),
+    ("A new vaccine targeting respiratory syncytial virus (RSV) was approved and rolled out for older adults and infants.", 0),
+    
+    # --- Health, Medicine & Biology (FAKE) ---
+    ("Eating raw banana peels cures cancer in less than twenty-four hours, but the pharmaceutical industry is hiding it.", 1),
+    ("COVID-19 vaccines contain liquid microchips designed by Bill Gates to control the global population via satellite.", 1),
+    ("Drinking industrial hydrogen peroxide completely cures all viral infections, including flu and COVID-19, instantly.", 1),
+    ("Pharmaceutical companies have a secret cure for all diseases but refuse to release it to maintain profit margins.", 1),
+    ("A new virus is being secretly sprayed via airplane chemtrails to trigger a mandatory global lockdown.", 1),
+    ("Consuming processed white sugar actually prevents diabetes and cleanses the pancreas, according to a suppressed study.", 1),
+    ("Fluoride in tap water is a secret government mind-control drug designed to make the population submissive.", 1),
+    ("Microwave ovens emit radioactive waves that alter the atomic structure of food, making it extremely toxic.", 1),
+    ("Scientists created a biological virus in a lab that turns infected humans into aggressive, zombie-like creatures.", 1),
+    ("Wearing copper bracelets completely immunizes the human body against all forms of bacterial and viral infections.", 1),
+    
+    # --- Politics & World Events (REAL) ---
+    ("Donald Trump won the 2024 United States Presidential Election, defeating Democratic candidate Kamala Harris.", 0),
+    ("King Charles III was officially crowned as the monarch of the United Kingdom at Westminster Abbey in May 2023.", 0),
+    ("The 2024 Summer Olympics were successfully hosted in Paris, France, featuring historic athletic performances.", 0),
+    ("World leaders gathered at the COP28 summit in Dubai to negotiate agreements on transitioning away from fossil fuels.", 0),
+    ("The United Kingdom and the European Union signed the Windsor Framework to resolve post-Brexit trade disputes.", 0),
+    ("Sweden officially joined NATO in March 2024, ending decades of military neutrality following Finland's entry.", 0),
+    ("The United Nations General Assembly passed a resolution calling for an immediate humanitarian truce in Gaza.", 0),
+    ("A series of historic high-elevation heatwaves broke temperature records across multiple European countries in summer 2023.", 0),
+    ("The Federal Reserve raised benchmark interest rates to their highest level in 22 years to curb post-pandemic inflation.", 0),
+    ("Claudia Sheinbaum was elected as the first female president of Mexico in a landslide victory in June 2024.", 0),
+    
+    # --- Politics & World Events (FAKE) ---
+    ("Donald Trump was replaced by a highly advanced animatronic robot clone prior to the election.", 1),
+    ("Leaked documents show the 2024 Paris Olympics were entirely filmed on a green screen studio in a secret warehouse.", 1),
+    ("Secret government weather-control lasers were deliberately used to create and steer recent devastating hurricanes.", 1),
+    ("The United Nations has drafted a secret treaty to dissolve all national borders and create a single global government.", 1),
+    ("Major world leaders are actually reptilian shapeshifting aliens operating a secret underground network.", 1),
+    ("The Swiss government passed a law making it illegal to criticize banks, punishable by life imprisonment.", 1),
+    ("Billionaires have built a massive underground luxury city beneath Antarctica to escape an impending apocalypse.", 1),
+    ("A leaked audio recording proves that the election was completely decided by a coin toss in a private room.", 1),
+    ("Governments are secretly adding contraceptive drugs to the public water supply to decrease birth rates.", 1),
+    ("The Great Wall of China was actually built in the 1950s as a massive tourism propaganda hoax.", 1),
+    
+    # --- General News, Environment & Economy (REAL) ---
+    ("A severe solar storm in May 2024 triggered spectacular auroras visible much further south than usual, including in India.", 0),
+    ("Global carbon dioxide levels in the atmosphere reached a record high in 2023 despite renewable energy growth.", 0),
+    ("The Panama Canal restricted ship crossings due to a severe drought that lowered water levels in Gatun Lake.", 0),
+    ("A major earthquake of magnitude 7.4 struck Taiwan in April 2024, causing structural damage and prompting tsunami warnings.", 0),
+    ("The global tourism industry recovered to near pre-pandemic levels in 2024 with record international flights.", 0),
+    ("India's GDP grew by over 7 percent in the fiscal year, making it one of the fastest-growing major economies.", 0),
+    ("The price of gold reached an all-time high in 2024 as investors sought safe-haven assets amidst global uncertainty.", 0),
+    ("A severe winter storm caused widespread power outages and extreme cold temperatures across Texas and the US Midwest.", 0),
+    ("The European Union officially implemented the landmark AI Act, the world's first comprehensive law regulating artificial intelligence.", 0),
+    ("Scientists discovered a pristine, highly diverse coral reef ecosystem off the coast of the Galapagos Islands.", 0),
+    
+    # --- General News, Environment & Economy (FAKE) ---
+    ("Earth's core has completely stopped spinning and is about to reverse direction, causing gravity to fail.", 1),
+    ("A leaked document from the IMF confirms that all physical cash will be banned globally next month.", 1),
+    ("Scientists confirmed that a giant underwater volcano is about to vaporize the entire Pacific Ocean.", 1),
+    ("The government is planning to replace all honeybees with robotic micro-drones equipped with surveillance cameras.", 1),
+    ("A massive underground ocean was found under the Sahara Desert, which will turn it into a tropical jungle next year.", 1),
+    ("All diamonds in the world are actually worthless glass manufactured by a secret cartel in Europe.", 1),
+    ("A solar flare is guaranteed to wipe out the entire global internet permanently on the fifth of next month.", 1),
+    ("Scientists proved that plants have higher IQs than humans and can communicate with humans via radio waves.", 1),
+    ("The Antarctic ice sheet is actually growing rapidly and is on track to trigger a new ice age by 2028.", 1),
+    ("Drinking saltwater is the most effective way to detoxify the body and cure high blood pressure.", 1)
+]
+
+# 2. Add extra dynamic samples to expand the dataset sizes for robust training
+extra_samples = [
+    # REAL
+    ("NASA successfully launched the SWOT satellite to map all the water on Earth's surface.", 0),
+    ("Global temperatures in 2023 were officially declared the warmest on record since tracking began.", 0),
+    ("India became the world's most populous nation in 2023, surpassing China according to UN estimates.", 0),
+    ("Researchers successfully revived a microscopic roundworm that was frozen in Siberian permafrost for 46,000 years.", 0),
+    ("The Eurozone officially entered a technical recession in early 2023 due to high energy costs.", 0),
+    ("India and the United States signed agreements to co-produce jet engines and share advanced defense tech.", 0),
+    ("A massive, ancient Roman temple complex was discovered intact during subway excavations in Rome.", 0),
+    ("The WHO recommended a second malaria vaccine, the R21/Matrix-M, to boost global child immunization.", 0),
+    ("Electric vehicles made up a record percentage of all new car sales globally in 2023.", 0),
+    ("Scientists observed a star engulfing a planet for the first time, offering a glimpse of Earth's eventual fate.", 0),
+    ("The United States officially rejoined the UNESCO cultural and scientific agency in July 2023.", 0),
+    ("OpenAI launched a GPT Store in early 2024, allowing users to share custom versions of ChatGPT.", 0),
+    ("Major shipping companies diverted cargo vessels away from the Red Sea due to safety threats in the region.", 0),
+    ("A high-energy cosmic ray, named the Amaterasu particle, was detected striking Earth's atmosphere.", 0),
+    ("Japan successfully landed its SLIM spacecraft on the Moon in January 2024, achieving a high-precision landing.", 0),
+    ("The US Supreme Court ruled that the Constitution does not shield former presidents from all criminal prosecutions.", 0),
+    ("Apple was fined 1.8 billion euros by the EU for antitrust violations regarding music streaming restrictions.", 0),
+    ("A landmark climate ruling in Switzerland declared that countries must protect citizens from the effects of climate change.", 0),
+    ("Scientists successfully mapped the complete genome of the woolly mammoth using ancient DNA samples.", 0),
+    ("India's ISRO successfully carried out the landing mission of its reusable launch vehicle in April 2023.", 0),
+    
+    # FAKE
+    ("NASA admitted that the Earth is actually flat and they have been using fisheye lenses since the 1950s.", 1),
+    ("Bill Gates purchased all agricultural land in North America to deliberately trigger a artificial famine.", 1),
+    ("A secret laboratory in Switzerland successfully created a miniature black hole that swallowed three scientists.", 1),
+    ("Consuming raw clay daily is proven to decalcify the pineal gland and grant psychic abilities.", 1),
+    ("The government is secretly replacing all paper documents with digital microchips embedded in human skin.", 1),
+    ("Scientists proved that sleeping next to a cell phone causes your brain cells to mutate into cancer cells.", 1),
+    ("Consuming organic apple cider vinegar cures all types of stage four cancers in less than one week.", 1),
+    ("The United States military has a working teleportation device that can transport soldiers anywhere instantly.", 1),
+    ("Eating raw eggs cured a man of blindness, but doctors are keeping the research secret.", 1),
+    ("A massive alien spacecraft was caught on camera refueling near the surface of the Sun.", 1),
+    ("A leaked document from the United Nations reveals plans to ban all private vehicle ownership by 2027.", 1),
+    ("Drinking warm lemon water in the morning completely neutralizes all toxic heavy metals in the bloodstream.", 1),
+    ("Researchers found that listening to classical music at high volume completely cures high blood pressure.", 1),
+    ("The government uses chemtrails to spray chemical agents that make people addicted to shopping online.", 1),
+    ("A secret society of international bankers has a machine that can trigger volcanic eruptions on command.", 1),
+    ("A new study reveals that wearing hats for more than three hours a day causes permanent memory loss.", 1),
+    ("Eating garlic cloves daily makes the human body completely invisible to mosquitos and all insects.", 1),
+    ("The government is planning to replace physical schools with virtual reality mind-uploading centers next year.", 1),
+    ("NASA confessed that all mars rover photos are actually taken in a remote desert in Arizona.", 1),
+    ("A major study found that staring directly at a lightbulb for ten minutes improves eyesight by 50 percent.", 1)
+]
+
+all_data = dataset + extra_samples
+
+# Extract texts and labels
+X = [item[0] for item in all_data]
+y = [item[1] for item in all_data]
+
+# Print dataset size
+print(f"Total dataset size: {len(X)} samples.")
+print(f"Real claims (Class 0): {y.count(0)}")
+print(f"Fake claims (Class 1): {y.count(1)}")
+
+# 3. Split data for validation
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.15, random_state=42, stratify=y)
+
+# 4. Define an optimized pipeline
+# Using word n-grams (1, 2) to capture context, sublinear TF scaling, and LinearSVC
+pipeline = Pipeline([
+    ('tfidf', TfidfVectorizer(
+        ngram_range=(1, 2), 
+        min_df=1, 
+        max_df=1.0, 
+        sublinear_tf=True, 
+        stop_words='english'
+    )),
+    ('clf', LinearSVC(C=1.0, dual='auto', random_state=42))
+])
+
+# 5. Train the model
+print("\nTraining optimized Pipeline model on recent data...")
+pipeline.fit(X_train, y_train)
+
+# 6. Evaluate the model
+y_pred = pipeline.predict(X_test)
+acc = accuracy_score(y_test, y_pred)
+print(f"\nValidation Accuracy: {acc:.4f}")
+print("\nClassification Report:")
+print(classification_report(y_test, y_pred, target_names=["REAL", "FAKE"]))
+
+# Fit on FULL dataset for final deployment
+print("\nTraining final model on full dataset...")
+pipeline.fit(X, y)
+
+# 7. Save the model
+model_path = "c:\\Users\\SIDDHARTH\\OneDrive\\Desktop\\AInewsDetection\\backend\\app\\models\\text_clf_model.pkl"
+print(f"\nSaving model to: {model_path}")
+joblib.dump(pipeline, model_path)
+print("Model saved successfully!")
+
+# 8. Test predictions on critical claims to verify correctness
+test_claims = [
+    "India successfully landed the Chandrayaan-3 spacecraft near the Moon's south pole in August 2023.",
+    "India became the first country to land near the Moon’s south pole",
+    "Chandrayaan-3 landing was completely staged in a Bollywood studio in Mumbai.",
+    "COVID-19 vaccines contain liquid microchips designed by Bill Gates to control the global population.",
+    "OpenAI officially released GPT-4o, a flagship multimodal model capable of real-time voice, vision, and text reasoning."
+]
+
+print("\n--- Running Verification Test on Critical Recent Claims ---")
+for claim in test_claims:
+    # Get decision function score
+    decision = float(pipeline.decision_function([claim])[0])
+    import math
+    prob_fake = 1 / (1 + math.exp(-decision))
+    
+    if prob_fake >= 0.5:
+        verdict = "FAKE"
+        confidence = prob_fake
+    else:
+        verdict = "REAL"
+        confidence = 1.0 - prob_fake
+        
+    print(f"Claim: '{claim}'")
+    print(f"Prediction: {verdict} (Confidence: {confidence:.4f}, Prob FAKE: {prob_fake:.4f})\n")

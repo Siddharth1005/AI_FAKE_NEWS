@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, String, DateTime, Enum as SAEnum, Integer, ForeignKey, Text
+from sqlalchemy import Column, String, DateTime, Enum as SAEnum, Integer, ForeignKey, Text, JSON
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from datetime import datetime
 import enum
@@ -15,10 +15,10 @@ class AnalysisRequest(Base):
     __tablename__ = "analysis_requests"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     status = Column(SAEnum(RequestStatus), default=RequestStatus.PENDING, nullable=False)
     platform_origin = Column(String, nullable=True)
-    raw_payload = Column(JSONB, nullable=False)
+    raw_payload = Column(JSON, nullable=False)
     nci_score = Column(Integer, nullable=True)
     verdict = Column(String, nullable=True)
     compiled_report = Column(Text, nullable=True)

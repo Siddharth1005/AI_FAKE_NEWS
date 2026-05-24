@@ -144,18 +144,25 @@ async def analyze_payload(payload: IngestionPayload, db: Session = Depends(get_d
         confidence_penalty = factual_result.get("confidence_penalty", 0)
         
         if factual_result.get("override_triggered", False):
-            # Hard FAKE override: factual evidence is overwhelmingly against the claim
-            final_prediction = "Fake"
-            # Confidence = how confident we are it's FAKE, derived from inverted plausibility
-            override_confidence = max(70, 100 - plausibility_score)
-            final_confidence = min(100, override_confidence)
+            override_verdict = factual_result.get("override_verdict", "Fake")
+            final_prediction = "Real" if override_verdict == "Real" else "Fake"
+            
+            if final_prediction == "Real":
+                # For REAL overrides (obvious truths), confidence is derived from support score
+                final_confidence = min(100, max(85, support_score))
+            else:
+                # For FAKE overrides
+                override_confidence = max(70, 100 - plausibility_score)
+                final_confidence = min(100, override_confidence)
+                
             ai_summary = (
                 f"Factual Verification Override: {factual_result.get('override_reason', '')} "
                 f"Plausibility Score: {plausibility_score}/100. "
                 f"Evidence Support Score: {support_score}/100. "
-                f"This claim was classified as FAKE based on factual analysis, regardless of its writing style or tone."
+                f"This claim was classified as {final_prediction.upper()} based on factual analysis, regardless of its writing style or tone."
             )
         else:
+
             # No override — proceed with existing weighted formula
             # Load weights from environment (with safe fallbacks)
             ml_weight = float(os.getenv("ML_WEIGHT", "0.6"))

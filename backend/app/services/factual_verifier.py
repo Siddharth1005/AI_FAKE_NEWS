@@ -381,8 +381,27 @@ def apply_override_rules(
     if wiki_contradiction:
         factual_risk_factors.append("Wikipedia evidence contains contradictory information about this claim")
 
+    # --- Tier 0: Hard REAL Override (Obvious Truths) ---
+    # If the entity is verified on Wikipedia, the relationship is verified (support_score >= 70),
+    # and no contradiction, impossibility patterns, or wiki contradictions are triggered:
+    if evidence_found and support_score >= 70 and not contradiction_flag and plausibility_score >= 70 and not wiki_contradiction:
+        return {
+            "override_triggered": True,
+            "override_verdict": "Real",
+            "override_reason": (
+                f"Factual Override: This claim was verified as REAL. "
+                f"Wikipedia evidence supports the assertion (Support score: {support_score}/100) "
+                f"with high semantic plausibility ({plausibility_score}/100) and no contradiction flags."
+            ),
+            "plausibility_score": plausibility_score,
+            "support_score": support_score,
+            "confidence_penalty": 0,
+            "factual_risk_factors": [],
+        }
+
     # --- Tier 1: Hard FAKE Override ---
     if plausibility_score < 30 and support_score < 30 and contradiction_flag:
+
         return {
             "override_triggered": True,
             "override_verdict": "Fake",

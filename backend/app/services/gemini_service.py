@@ -22,39 +22,37 @@ async def analyze_claim_with_gemini(text: str, max_retries: int = 3, timeout_sec
         return get_gemini_fallback_response("Context Auditor credentials are not configured. Could not perform advanced context audit.", text)
 
     prompt = (
-        "You are a STRICT FACTUAL VERIFICATION AI. Your ONLY mission is to determine whether this statement "
-        "is factually, scientifically, and logically accurate in the real world.\n\n"
+        "You are the PRIMARY FACTUAL REASONING ENGINE. Your mission is to perform strict factual validation, "
+        "contradiction detection, commonsense reasoning, and scientific/geopolitical plausibility audit on the statement.\n\n"
         "CRITICAL RULES — YOU MUST FOLLOW THESE:\n"
-        "1. Do NOT evaluate based on writing quality, neutral tone, or formal phrasing.\n"
-        "2. Do NOT trust a statement simply because it sounds academic or scientific.\n"
-        "3. A well-written, grammatically correct, neutrally-worded sentence does NOT mean it is factually true.\n"
-        "4. If a claim is physically impossible, biologically impossible, or technologically impossible, classify it as Fake.\n"
-        "5. If no credible, verifiable real-world evidence exists to support this claim, classify it as Fake.\n"
-        "6. Evaluate ONLY these four criteria in priority order:\n"
-        "   a. factual_correctness: Is this a known, verifiable real-world fact?\n"
-        "   b. scientific_realism: Is this physically, biologically, or technologically possible?\n"
-        "   c. logical_consistency: Does this contradict known scientific laws or established principles?\n"
-        "   d. evidence_existence: Does verifiable, peer-reviewed, or credible public evidence exist for this claim?\n"
-        "7. Tone and writing style should have the LOWEST possible influence on your verdict.\n\n"
-        "EXAMPLES OF CORRECT CLASSIFICATION:\n"
-        "- 'Sun rises in the East' → Real (established astronomical fact)\n"
-        "- 'Researchers train pigeons to deliver Wi-Fi signals' → Fake (biological/technological impossibility)\n"
-        "- 'Humans can breathe underwater naturally' → Fake (biological impossibility)\n"
-        "- 'India landed Chandrayaan-3 on the Moon' → Real (verifiable event)\n\n"
+        "1. Do NOT evaluate based on writing tone, grammar quality, sentence smoothness, or clickbait words.\n"
+        "2. Do NOT trust a statement simply because it sounds academic, scientific, or highly professional.\n"
+        "3. A neutrally worded, grammatically perfect sentence does NOT mean it is factually true.\n"
+        "4. Prioritize: factual correctness, logical consistency, scientific realism, historical correctness, and entity relationships.\n"
+        "5. Classify the claim into exactly one of these four verdicts:\n"
+        "   - 'TRUE': Obvious, verifiable real-world facts with solid evidence.\n"
+        "   - 'FAKE': Proven lies, scientific impossibilities, historical contradictions, or complete fabrications.\n"
+        "   - 'MISLEADING': Claims that contain a mix of truth and falsehood, spin facts out of context, or add wild conspiracies.\n"
+        "   - 'NEEDS REVIEW': Unverifiable claims, ambiguous statements, or things that lack sufficient consensus.\n\n"
+        "EXAMPLES OF VERDICTS:\n"
+        "- 'Sun rises in the East every morning' → TRUE\n"
+        "- 'Researchers train pigeons to deliver Wi-Fi signals' → FAKE (biological/technological impossibility)\n"
+        "- 'Narendra Modi is the President of USA' → FAKE (factual entity mismatch)\n"
+        "- 'India landed Chandrayaan-3 on the Moon to look for secret alien gold' → MISLEADING (mixes landing fact with wild spin)\n\n"
         f"Statement to Evaluate:\n\"\"\"\n{text}\n\"\"\"\n\n"
         "Your response MUST be a valid JSON object matching exactly this structure:\n"
         "{\n"
-        "  \"prediction\": \"Fake\" | \"Real\",\n"
+        "  \"prediction\": \"TRUE\" | \"FAKE\" | \"MISLEADING\" | \"NEEDS REVIEW\",\n"
         "  \"confidence\": 0 to 100 (integer — how confident are you in your factual verdict?),\n"
         "  \"factual_plausibility\": 0 to 100 (integer — how plausible is this claim based on real-world facts?),\n"
         "  \"scientific_realism\": 0 to 100 (integer — how physically/biologically/technologically realistic is this?),\n"
         "  \"bias_detected\": true | false,\n"
         "  \"clickbait_score\": 0 to 100 (integer representing percentage),\n"
-        "  \"emotional_tone\": \"string representing the dominant emotional tone (e.g., Fear, Sensational, Neutral)\",\n"
+        "  \"emotional_tone\": \"string representing the dominant emotional tone\",\n"
         "  \"risk_factors\": [\n"
-        "    \"list of specific factual, scientific, or logical problems found with this claim\"\n"
+        "    \"list of specific factual, scientific, historical, or logical problems found with this claim\"\n"
         "  ],\n"
-        "  \"explanation\": \"detailed paragraph: explain exactly WHY this is factually true or false, citing specific scientific or logical reasons\"\n"
+        "  \"explanation\": \"detailed paragraph: explain exactly WHY this is factually true or false, citing specific scientific, logical, or entity verification reasons\"\n"
         "}"
     )
 
@@ -103,10 +101,23 @@ async def analyze_claim_with_gemini(text: str, max_retries: int = 3, timeout_sec
                 # Normalize new factual fields (with safe defaults)
                 parsed_json["factual_plausibility"] = int(parsed_json.get("factual_plausibility", parsed_json["confidence"]))
                 parsed_json["scientific_realism"] = int(parsed_json.get("scientific_realism", parsed_json["confidence"]))
-                if parsed_json["prediction"] not in ["Fake", "Real"]:
-                    parsed_json["prediction"] = "Fake" if parsed_json["prediction"].lower() == "fake" else "Real"
                 
-                print("Gemini factual analysis completed successfully!")
+                # Strict normalization of prediction output
+                valid_preds = ["TRUE", "FAKE", "MISLEADING", "NEEDS REVIEW"]
+                pred_upper = str(parsed_json["prediction"]).upper().strip()
+                if pred_upper not in valid_preds:
+                    if "TRUE" in pred_upper or "REAL" in pred_upper:
+                        parsed_json["prediction"] = "TRUE"
+                    elif "FAKE" in pred_upper or "FALSE" in pred_upper:
+                        parsed_json["prediction"] = "FAKE"
+                    elif "MISLEADING" in pred_upper:
+                        parsed_json["prediction"] = "MISLEADING"
+                    else:
+                        parsed_json["prediction"] = "NEEDS REVIEW"
+                else:
+                    parsed_json["prediction"] = pred_upper
+                
+                print(f"Gemini factual analysis completed successfully! Verdict: {parsed_json['prediction']}")
                 return parsed_json
             else:
                 raise ValueError("Parsed JSON is missing one or more required fields.")
@@ -134,12 +145,12 @@ def get_gemini_fallback_response(message: str, text: str = "") -> Dict[str, Any]
     exclamation_count = text.count("!")
     
     if has_clickbait or exclamation_count > 1:
-        pred = "Fake"
+        pred = "FAKE"
         confidence = 65
         tone = "Sensational"
         factors = ["Sensational lexical indicators found offline", "High clickbait word matching"]
     else:
-        pred = "Real"
+        pred = "TRUE"
         confidence = 60
         tone = "Neutral"
         factors = ["No obvious sensationalism found offline", "Relying on structural heuristics"]
@@ -153,3 +164,4 @@ def get_gemini_fallback_response(message: str, text: str = "") -> Dict[str, Any]
         "risk_factors": factors + ["Advanced context audit offline", "Relying strictly on local predictions"],
         "explanation": f"Detailed AI-based analysis is currently offline. {message}"
     }
+

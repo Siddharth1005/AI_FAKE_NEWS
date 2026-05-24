@@ -133,115 +133,112 @@ async def analyze_payload(payload: IngestionPayload, db: Session = Depends(get_d
             ml_confidence = 50
             
         ml_label_norm = "FAKE" if ml_label == "FAKE" else "REAL"
-        gemini_label_norm = "FAKE" if gemini_result["prediction"] == "Fake" else "REAL"
         
-        # 4. FACTUAL VERIFICATION OVERRIDE GATE
-        # This runs BEFORE weighted scoring. If plausibility/evidence signals are strong
-        # enough, the verdict is overridden to FAKE regardless of tone or writing style.
+        # 4. GEMINI-PRIMARY DECISION & FUSION ENGINE
+        # Demote local model to a linguistic risk/style heuristic score
+        if ml_label_norm == "FAKE":
+            risk = ml_confidence
+        else:
+            risk = 100 - ml_confidence
+            
         plausibility_score = factual_result.get("plausibility_score", 75)
         support_score = factual_result.get("support_score", 0)
         factual_risk_factors = factual_result.get("factual_risk_factors", [])
-        confidence_penalty = factual_result.get("confidence_penalty", 0)
         
-        if factual_result.get("override_triggered", False):
-            override_verdict = factual_result.get("override_verdict", "Fake")
-            final_prediction = "Real" if override_verdict == "Real" else "Fake"
+        evidence_found = factual_result.get("evidence_details", {}).get("evidence_found", False)
+        wiki_contradiction = factual_result.get("evidence_details", {}).get("contradiction_in_evidence", False)
+        contradiction_flag = factual_result.get("contradiction_details", {}).get("contradiction_flag", False)
+        
+        override_triggered = False
+        override_reason = ""
+        
+        # Strict Primary Override Logic
+        # FAKE Override: If Gemini predicts FAKE, or any contradiction/mismatch is found, or plausibility is low
+        if (gemini_result["prediction"] == "FAKE" or 
+            contradiction_flag or 
+            wiki_contradiction or 
+            plausibility_score < 40):
             
-            if final_prediction == "Real":
-                # For REAL overrides (obvious truths), confidence is derived from support score
-                final_confidence = min(100, max(85, support_score))
+            final_prediction = "Fake"
+            override_triggered = True
+            
+            if contradiction_flag:
+                cause = "commonsense contradiction detected"
+            elif wiki_contradiction:
+                cause = "Wikipedia evidence contradiction detected"
+            elif plausibility_score < 40:
+                cause = "severe factual/scientific implausibility"
             else:
-                # For FAKE overrides
-                override_confidence = max(70, 100 - plausibility_score)
-                final_confidence = min(100, override_confidence)
+                cause = "Gemini primary factual verdict is FAKE"
                 
+            override_reason = f"Primary Factual Override (FAKE) triggered due to: {cause}."
+            
+            # Compute confidence via fusion, but apply safe bounds
+            raw_conf = (gemini_result["confidence"] * 0.60) + (support_score * 0.25) + ((100 - risk) * 0.15)
+            final_confidence = int(raw_conf)
+            if contradiction_flag or wiki_contradiction:
+                final_confidence = max(final_confidence, 85)
+            if plausibility_score < 40:
+                final_confidence = max(final_confidence, 100 - plausibility_score)
+            final_confidence = min(100, max(30, final_confidence))
+            
             ai_summary = (
-                f"Factual Verification Override: {factual_result.get('override_reason', '')} "
-                f"Plausibility Score: {plausibility_score}/100. "
-                f"Evidence Support Score: {support_score}/100. "
-                f"This claim was classified as {final_prediction.upper()} based on factual analysis, regardless of its writing style or tone."
+                f"Strict Factual Verification: The narrative was flagged as FAKE due to factual/scientific contradictions. "
+                f"Gemini predicted FAKE ({gemini_result['confidence']}%). "
+                f"Factual plausibility is critical ({plausibility_score}/100) with a style risk score of {risk}%. "
+                f"Evidence support score: {support_score}/100."
             )
-        else:
-
-            # No override — proceed with existing weighted formula
-            # Load weights from environment (with safe fallbacks)
-            ml_weight = float(os.getenv("ML_WEIGHT", "0.6"))
-            ai_weight = float(os.getenv("AI_WEIGHT", "0.4"))
             
-            # Compute final confidence via weighted math
-            final_confidence = int((ml_confidence * ml_weight) + (gemini_result["confidence"] * ai_weight))
+        # REAL Override: If Gemini predicts TRUE and evidence strongly supports
+        elif gemini_result["prediction"] == "TRUE" and evidence_found and support_score >= 60:
+            final_prediction = "Real"
+            override_triggered = True
+            override_reason = "Primary Factual Override (REAL) triggered due to strong Wikipedia supporting evidence."
             
-            # Apply soft confidence penalty from factual verifier (Tier 3)
-            if confidence_penalty > 0:
-                final_confidence = max(30, final_confidence - confidence_penalty)
+            # Calculate standard fusion
+            raw_conf = (gemini_result["confidence"] * 0.60) + (support_score * 0.25) + ((100 - risk) * 0.15)
+            final_confidence = min(100, max(85, int(raw_conf)))
+            ai_summary = (
+                f"Factual Consensus: Narrative verified as REAL. "
+                f"Gemini predicted TRUE ({gemini_result['confidence']}%). "
+                f"External Wikipedia evidence strongly supports the assertion (Support score: {support_score}/100) "
+                f"with high semantic plausibility ({plausibility_score}/100)."
+            )
             
-            # Combine labels and resolve final predictions
-            if ml_label_norm == gemini_label_norm:
-                # If both agree -> increase confidence by adding agreement bonus of 8%
-                final_prediction = "Fake" if ml_label_norm == "FAKE" else "Real"
-                final_confidence = min(100, final_confidence + 8)
-                ai_summary = (
-                    f"Consensus Audit: Both the local SVM model and Semantic Context Model agreed on the verdict. "
-                    f"The narrative was verified as {final_prediction} with an advanced combined confidence rating of {final_confidence}%."
-                )
-            else:
-                # If conflict, resolve based on confidence difference (margin threshold)
-                confidence_diff = abs(ml_confidence - gemini_result["confidence"])
-                
-                # If the difference is significant (e.g., one model is extremely confident while the other is guessing)
-                if confidence_diff > 15:
-                    # Trust the highly confident model
-                    if gemini_result["confidence"] > ml_confidence:
-                        dominant_model = "Semantic Context Model"
-                        final_prediction = "Real" if gemini_label_norm == "REAL" else "Fake"
-                        final_confidence = gemini_result["confidence"]
-                    else:
-                        dominant_model = "local SVM model"
-                        final_prediction = "Real" if ml_label_norm == "REAL" else "Fake"
-                        final_confidence = ml_confidence
-                    
-                    ai_summary = (
-                        f"Resolved Discrepancy: The local SVM model predicted {ml_label_norm} ({ml_confidence}%), "
-                        f"but the {dominant_model} ruled {final_prediction} with high confidence ({final_confidence}%). "
-                        f"Due to the significant contextual depth and confidence difference, the system trusted the {dominant_model}'s audit."
-                    )
-                else:
-                    # True conflict — check plausibility to resolve intelligently
-                    # If the claim is factually plausible (score >= 65), the SVM disagreement
-                    # is likely due to training distribution bias, not actual fake news.
-                    # In this case, trust the Real direction rather than flagging as Suspicious.
-                    if plausibility_score >= 65 and gemini_label_norm == "REAL":
-                        # Factual verifier confirms plausibility + Gemini says Real
-                        # → Override SVM FAKE prediction, classify as Real
-                        final_prediction = "Real"
-                        final_confidence = max(ml_confidence, gemini_result["confidence"])
-                        ai_summary = (
-                            f"Plausibility-Resolved: The local SVM model predicted {ml_label_norm} ({ml_confidence}%), "
-                            f"but the Semantic Context Model predicted REAL ({gemini_result['confidence']}%). "
-                            f"The Factual Verification layer confirmed high plausibility ({plausibility_score}/100), "
-                            f"indicating the SVM conflict is likely a training distribution artifact. "
-                            f"The narrative was resolved as Real based on factual evidence."
-                        )
-                    elif plausibility_score >= 65 and ml_label_norm == "REAL":
-                        # Factual verifier confirms plausibility + SVM says Real
-                        # → Trust Real direction over Gemini Fake prediction
-                        final_prediction = "Real"
-                        final_confidence = ml_confidence
-                        ai_summary = (
-                            f"Plausibility-Resolved: The Semantic Context Model predicted {gemini_label_norm} ({gemini_result['confidence']}%), "
-                            f"but the local SVM model predicted REAL ({ml_confidence}%). "
-                            f"The Factual Verification layer confirmed high plausibility ({plausibility_score}/100), "
-                            f"resolving the narrative as Real."
-                        )
-                    else:
-                        # Low-medium plausibility + model conflict → genuine uncertainty
-                        final_prediction = "Suspicious"
-                        ai_summary = (
-                            f"Conflicting Indicators: The local SVM model predicted {ml_label_norm} (Confidence: {ml_confidence}%), "
-                            f"but deep Semantic Context Auditor predicted {gemini_label_norm} (Confidence: {gemini_result['confidence']}%). "
-                            f"Plausibility Score: {plausibility_score}/100. "
-                            f"The narrative was flagged as Suspicious and marked for close manual verification."
-                        )
+        # MISLEADING (mix of truth/falsehood or high risk spin)
+        elif gemini_result["prediction"] == "MISLEADING":
+            final_prediction = "Fake"
+            raw_conf = (gemini_result["confidence"] * 0.60) + (support_score * 0.25) + ((100 - risk) * 0.15)
+            final_confidence = min(100, max(70, int(raw_conf)))
+            ai_summary = (
+                f"Contextual Discrepancy: This claim was flagged as FAKE (Misleading/Spin). "
+                f"Gemini identified a mix of truth and falsehood or out-of-context spin. "
+                f"Plausibility score: {plausibility_score}/100. "
+                f"Style risk: {risk}%."
+            )
+            
+        # NEEDS REVIEW (unverifiable, ambiguous, no consensus)
+        elif gemini_result["prediction"] == "NEEDS REVIEW":
+            final_prediction = "Suspicious"
+            raw_conf = (gemini_result["confidence"] * 0.60) + (support_score * 0.25) + ((100 - risk) * 0.15)
+            final_confidence = min(100, max(50, int(raw_conf)))
+            ai_summary = (
+                f"Ambiguous Narrative: The claim has been flagged as SUSPICIOUS and needs manual review. "
+                f"Gemini ruled NEEDS REVIEW due to insufficient consensus or unverifiable claims. "
+                f"Plausibility score: {plausibility_score}/100. "
+                f"Style risk: {risk}%."
+            )
+            
+        # Fallback for TRUE when evidence is not found/low support but no fake indicators triggered
+        else: # gemini_result["prediction"] == "TRUE" but evidence_found is False or support_score < 60
+            final_prediction = "Real"
+            raw_conf = (gemini_result["confidence"] * 0.60) + (support_score * 0.25) + ((100 - risk) * 0.15)
+            final_confidence = min(100, max(60, int(raw_conf)))
+            ai_summary = (
+                f"Unverified Plausibility: Narrative classified as REAL based on primary semantic reasoning. "
+                f"While Wikipedia evidence is sparse or not found, the claim has high semantic plausibility ({plausibility_score}/100) "
+                f"with low linguistic style risk ({risk}%)."
+            )
             
         processing_time = f"{time.time() - start_time:.3f}s"
         
@@ -265,12 +262,12 @@ async def analyze_payload(payload: IngestionPayload, db: Session = Depends(get_d
             "factual_result": {
                 "plausibility_score": plausibility_score,
                 "support_score": support_score,
-                "override_triggered": factual_result.get("override_triggered", False),
-                "override_reason": factual_result.get("override_reason", ""),
+                "override_triggered": override_triggered,
+                "override_reason": override_reason,
                 "factual_risk_factors": factual_risk_factors,
-                "contradiction_flag": factual_result.get("contradiction_details", {}).get("contradiction_flag", False),
+                "contradiction_flag": contradiction_flag,
                 "contradiction_reason": factual_result.get("contradiction_details", {}).get("contradiction_reason", ""),
-                "evidence_found": factual_result.get("evidence_details", {}).get("evidence_found", False),
+                "evidence_found": evidence_found,
                 "evidence_summary": factual_result.get("evidence_details", {}).get("evidence_summary", ""),
                 "wikipedia_title": factual_result.get("evidence_details", {}).get("wikipedia_title", ""),
                 "impossibility_type": factual_result.get("plausibility_details", {}).get("impossibility_type", ""),
